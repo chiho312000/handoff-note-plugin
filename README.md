@@ -1,6 +1,6 @@
 # handoff-notes
 
-Hermes plugin (v0.8.3, standalone) that keeps a long-running chat going across context compressions.
+Hermes plugin (v0.8.4, standalone) that keeps a long-running chat going across context compressions.
 
 - **Every compression:** the summary Hermes writes is saved as a Markdown note.
 - **From the Nth compression on** (N = `handoff_after`, default 2): the agent writes a handoff and the chat carries forward from it, so summaries don't keep piling on top of each other.
@@ -58,11 +58,9 @@ The notes in `<profile>\handoffs\` are kept.
 
    While this happens, other tool calls are blocked. Calls that touch the handoffs folder are always allowed.
 3. **Carry the chat forward** (gateway only), once the turn ends and the chat is idle:
-   - **Local routes, and any chat under a session authority:** the chat continues **in the same session**.
+   - **Every gateway chat** (Local routes and messaging chats, with or without a session authority): the chat continues **in the same session**.
      The history is soft-archived, the handoff is injected inline, and the compression count restarts.
      If that reset fails, the plugin falls back to `/compress here 1`.
-   - **Messaging chats on a gateway without a session authority:** the plugin runs the gateway's `/new` and tells the new session to continue from the note.
-     If that injection fails, the user is asked to send any message, and that first turn gets the instruction.
    - **No gateway in the process, or `/autohandoff off`:** the user is told to start `/new` themselves.
 
 The plugin logs failures and never raises them, so it never blocks or aborts a compression.
@@ -94,6 +92,7 @@ The log then shows `handoff-notes: handoff after N compressions`.
 ## Command
 
 `/autohandoff on|off|status` turns automatic carry-forward on or off for the current chat.
+`status` also shows the compressions since the last handoff, for example `Compressions since the last handoff: 1 of 2.`
 The setting is kept in memory only, so a gateway restart forgets `off`.
 
 ## Handoff template
@@ -110,6 +109,7 @@ If that section doesn't exist, it uses `handoff_template.md` from this folder, w
 | `handoff_template.md` | Default handoff template |
 | `selftest_handoff_after.py` | Checks that `handoff_after` is read from config and that bad values are rejected |
 | `selftest_reset.py` | Checks the in-place reset against a temp SessionDB |
+| `selftest_status.py` | Checks the compression count in `/autohandoff status` (no Hermes needed: `python selftest_status.py`) |
 
 ## Testing
 

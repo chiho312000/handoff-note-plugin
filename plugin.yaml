@@ -1,12 +1,11 @@
 name: handoff-notes
-version: 0.8.3
+version: 0.8.4
 requires_hermes: ">=0.22.3"  # post_compaction hook and session-keyed inject_message
 description: >
   Archives the handoff summary Hermes writes each time it compresses a
   conversation, as a Markdown note under this profile's handoffs/<date>/ folder.
   From the Nth compaction (settings.handoff_after, default 2) the agent appends a handoff and the chat continues from it
-  in the same session (a gateway without a session authority moves messaging chats
-  to a new session instead).
+  in the same session, on every gateway route.
 author: local
 kind: standalone
 provides_hooks:
