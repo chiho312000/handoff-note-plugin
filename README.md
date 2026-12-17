@@ -1,5 +1,16 @@
 # handoff-notes
 
+This repository holds the same handoff idea for two agents:
+
+| Agent | Plugin | Where |
+|---|---|---|
+| Hermes | `handoff-notes` (Python) | the repository root; see [Hermes](#hermes) |
+| Claude Code | `auto-handoff` (hooks module) | `claude-code/`; see [Claude Code](#claude-code) |
+
+Both write a handoff near the context limit, then reset the context to it **in the same session** and continue.
+
+## Hermes
+
 Hermes plugin (v0.8.4, standalone) that keeps a long-running chat going across context compressions.
 
 - **Every compression:** the summary Hermes writes is saved as a Markdown note.
@@ -11,14 +22,14 @@ Hermes plugin (v0.8.4, standalone) that keeps a long-running chat going across c
 
 Plugins are installed per profile. In the steps below, `<profile>` is the profile folder (for example `%LOCALAPPDATA%\hermes\profiles\gamebot`) and `<name>` is its profile name (for example `gamebot`).
 
-1. **Copy the plugin folder into the profile.** Leave out `__pycache__`.
+1. **Copy the plugin folder into the profile.** Leave out `__pycache__`, `claude-code` and `.claude-plugin` (the Claude Code plugin).
    If an older copy is already there, back it up first, following the existing `backups\handoff-notes.bak-<date>-<version>` naming:
 
    ```powershell
    $src = "<path to this handoff-notes folder>"
    $dst = "<profile>\plugins\handoff-notes"
    if (Test-Path $dst) { Copy-Item $dst "<profile>\backups\handoff-notes.bak-$(Get-Date -f yyyyMMdd)-<old version>" -Recurse }
-   robocopy $src $dst /E /XD __pycache__
+   robocopy $src $dst /E /XD __pycache__ claude-code .claude-plugin
    ```
 
 2. **Enable the plugin**, either with the CLI:
@@ -123,3 +134,46 @@ Both tests import `hermes_bootstrap`. If a Hermes update is pending, that import
 
 Debug traces are logged at INFO with the prefix `handoff-notes[dbg]` in `gateway.log` / `agent.log`.
 `llm\scripts\handoff-summary-report.ps1` builds a per-session table of summary sizes from the notes.
+
+## Claude Code
+
+`auto-handoff` (in `claude-code/`) does the same for Claude Code, without waiting for a compaction:
+
+1. When the context reaches `threshold` tokens (default 900000) and the session is idle, it asks the agent to finish the current step (at most 6 tool calls) and write a handoff to `~/.claude/handoffs/handoff-<time>.md`. Inline images and documents are saved first to `handoff-<time>-media/`.
+2. It resets the context to that handoff **in the same session** (same id and title): its own `session.compact` hook answers with the handoff alone, so no summary model call is made.
+3. It sends a prompt to continue from the handoff's next step.
+
+If the in-place reset fails, it falls back to a clear (new session) and keeps the session title. An auto compaction that fires first is also written as a handoff.
+
+### Install
+
+At the prompt of a terminal session:
+
+```
+/plugin install auto-handoff --marketplace chiho312000/handoff-note-plugin
+```
+
+From a shell: `claude plugin install auto-handoff --marketplace chiho312000/handoff-note-plugin`.
+In the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `chiho312000/handoff-note-plugin`, then Add plugin.
+
+Restart Claude Code fully after the install or after a change of `threshold`.
+
+### Settings and command
+
+| Item | Meaning |
+|---|---|
+| `threshold` option | Context tokens at which the handoff starts. Keep it below the auto-compact point. Set it with `claude plugin configure auto-handoff@handoff-note-plugin`. |
+| `~/.claude/handoff_template.md` | Optional template for the handoff. Without it, the agent writes the goal, state, decisions, files, open problems, running processes and next steps. |
+| `/autohandoff on\|off\|status` | Turns the handoff on or off; `status` shows the phase and the context tokens against the threshold. |
+
+The log is `~/.claude/handoffs/auto-handoff.log`. Its line `context reset, session A -> B` shows A = B when the session was kept.
+
+### Files
+
+| File | Purpose |
+|---|---|
+| `.claude-plugin/marketplace.json` | Makes this repository a Claude Code marketplace |
+| `claude-code/.claude-plugin/plugin.json` | Manifest and the `threshold` option |
+| `claude-code/hooks/register.ts` | The hooks module |
+| `claude-code/hooks/media.ts` | Finds the inline media to save before the reset |
+| `claude-code/hooks/media.test.ts` | Test for `media.ts`: `claude plugin test claude-code` |

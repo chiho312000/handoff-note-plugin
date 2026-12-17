@@ -50,3 +50,7 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+### Claude Code
+# Types the engine writes for the editor
+.claude-plugin/types/
+claude-code/.claude-plugin/types/
