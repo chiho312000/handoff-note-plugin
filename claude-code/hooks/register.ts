@@ -1,5 +1,6 @@
 import type { Register } from 'claude-code'
 import { findMedia } from './media.ts'
+import { DEFAULT_TEMPLATE } from './template.ts'
 
 // Set at session.start from the transcript path (<claude dir>/projects/<project>/<id>.jsonl).
 let DIR = '' // <claude dir>/handoffs
@@ -121,9 +122,8 @@ export const register: Register = (on, options) => {
             ? `The media of this conversation is saved, in the order it appeared:\n` +
               media.map(m => `- ${mediaDir}/${m.name} (from: ${m.label})`).join('\n') + '\n'
             : 'This conversation holds no inline media.\n'
-          const template = (await $.fs.exists(TEMPLATE))
-            ? `Fill in this template:\n\n${await $.fs.read(TEMPLATE)}\n`
-            : `Include: ${CHECKLIST}.\n`
+          const own = (await $.fs.exists(TEMPLATE)) ? await $.fs.read(TEMPLATE) : DEFAULT_TEMPLATE
+          const template = `Fill in this template:\n\n${own}\n`
 
           stepCalls = 0
           phase = 'writing'

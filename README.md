@@ -117,7 +117,7 @@ If that section doesn't exist, it uses `handoff_template.md` from this folder, w
 |---|---|
 | `__init__.py` | The plugin |
 | `plugin.yaml` | Manifest and hook list |
-| `handoff_template.md` | Default handoff template |
+| `handoff_template.md` | Default handoff template (Claude Code uses the same text, in `claude-code/hooks/template.ts`) |
 | `selftest_handoff_after.py` | Checks that `handoff_after` is read from config and that bad values are rejected |
 | `selftest_reset.py` | Checks the in-place reset against a temp SessionDB |
 | `selftest_status.py` | Checks the compression count in `/autohandoff status` (no Hermes needed: `python selftest_status.py`) |
@@ -163,7 +163,7 @@ Restart Claude Code fully after the install or after a change of `threshold`.
 | Item | Meaning |
 |---|---|
 | `threshold` option | Context tokens at which the handoff starts. Keep it below the auto-compact point. Set it with `claude plugin configure auto-handoff@handoff-note-plugin`. |
-| `~/.claude/handoff_template.md` | Optional template for the handoff. Without it, the agent writes the goal, state, decisions, files, open problems, running processes and next steps. |
+| `~/.claude/handoff_template.md` | Optional template for the handoff. Without it, the plugin uses the same default as Hermes (`handoff_template.md`, built into `claude-code/hooks/template.ts`). |
 | `/autohandoff on\|off\|status` | Turns the handoff on or off; `status` shows the phase and the context tokens against the threshold. |
 
 The log is `~/.claude/handoffs/auto-handoff.log`. Its line `context reset, session A -> B` shows A = B when the session was kept.
@@ -176,4 +176,5 @@ The log is `~/.claude/handoffs/auto-handoff.log`. Its line `context reset, sessi
 | `claude-code/.claude-plugin/plugin.json` | Manifest and the `threshold` option |
 | `claude-code/hooks/register.ts` | The hooks module |
 | `claude-code/hooks/media.ts` | Finds the inline media to save before the reset |
+| `claude-code/hooks/template.ts` | Default handoff template: a copy of the root `handoff_template.md`. Change both together. |
 | `claude-code/hooks/media.test.ts` | Test for `media.ts`: `claude plugin test claude-code` |
