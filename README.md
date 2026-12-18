@@ -68,7 +68,7 @@ The notes in `<profile>\handoffs\` are kept.
    - tell the user, then stop.
 
    While this happens, other tool calls are blocked. Calls that touch the handoffs folder are always allowed.
-3. **Carry the chat forward** (gateway only), once the turn ends and the chat is idle:
+3. **Carry the chat forward** (gateway only), once the turn ends and the chat is idle (its post-turn background review has also finished; evicting the agent mid-review would abort that review's stream):
    - **Every gateway chat** (Local routes and messaging chats, with or without a session authority): the chat continues **in the same session**.
      The history is soft-archived, the handoff is injected inline, and the compression count restarts.
      If that reset fails, the plugin falls back to `/compress here 1`.

@@ -317,6 +317,9 @@ def on_pre_tool_call(**kw):
         note = _handoff_note(session_id)
         if note is None:
             return None
+        if _from_review(session_id):
+            _dbg("permission: allowed %s in %s (background review)", kw.get("tool_name"), session_id)
+            return None
         args = kw.get("args")
         if _handoff_written(note):
             reason = "handoff written"
@@ -372,7 +375,7 @@ def _append_handoff(session_id: str, note: Path, content) -> dict:
 def on_transform_tool_result(**kw):
     try:
         text = _instruction(kw.get("session_id"))
-        if text is not None and isinstance(kw.get("result"), str):
+        if text is not None and isinstance(kw.get("result"), str) and not _from_review(kw.get("session_id")):
             return f"{kw['result']}\n\n{text}"
     except Exception:
         logger.warning("handoff-notes: transform_tool_result failed", exc_info=True)
@@ -426,11 +429,40 @@ def on_post_llm_call(session_id=None, **kw) -> None:
         logger.warning("handoff-notes: could not schedule auto-handoff", exc_info=True)
 
 
+def _review_running(runner, key: str) -> bool:
+    # The post-turn background review streams on the cached agent but is not in _running_agents;
+    # evicting that agent mid-review force-closes its socket (2026-11-14 20:27, WinError 10053).
+    lock = getattr(runner, "_agent_cache_lock", None)
+    if lock:
+        with lock:
+            entry = runner._agent_cache.get(key)
+    else:
+        entry = (getattr(runner, "_agent_cache", None) or {}).get(key)
+    agent = entry[0] if isinstance(entry, tuple) and entry else entry
+    run = getattr(agent, "_background_review_run", None)
+    return run is not None and not run.request_done.is_set()
+
+
+def _from_review(session_id: str | None) -> bool:
+    # The post-turn skill review is a fork sharing the chat's session_id and the hooks get no agent,
+    # so a call made while the chat's own turn is idle and its review is running is the review's.
+    # The handoff reset already waits for the review (_idle_and_current), so letting it through is safe.
+    runner = _gateway()
+    if runner is None or not session_id:
+        return False
+    try:
+        entries = getattr(getattr(runner, "session_store", None), "_entries", {}) or {}
+        key = next((k for k, e in list(entries.items()) if getattr(e, "session_id", None) == session_id), None)
+        return key is not None and key not in runner._running_agents and _review_running(runner, key)
+    except Exception:
+        return False
+
+
 async def _idle_and_current(runner, key: str, session_id: str) -> bool:
-    # Never act mid-turn: wait (up to 10 min) for the turn and its reply to finish; then only if the
-    # chat is still on this session (turned off, or a manual /new by the user, wins).
+    # Never act mid-turn: wait (up to 10 min) for the turn, its reply and its background review to
+    # finish; then only if the chat is still on this session (turned off, or a manual /new, wins).
     for waited in range(600):
-        if key not in runner._running_agents:
+        if key not in runner._running_agents and not _review_running(runner, key):
             break
         await asyncio.sleep(1)
     else:

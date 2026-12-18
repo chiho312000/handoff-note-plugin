@@ -44,4 +44,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert Store.dirty == "s1"
     db.close()
 
+# 3. The continue waits for the background review on the cached agent, not just the live turn.
+import asyncio  # noqa: E402
+import time  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from agent.background_review import finish_background_review_run, prepare_background_review_run  # noqa: E402
+
+agent = SimpleNamespace()
+run = prepare_background_review_run(agent)
+assert run is not None
+runner = SimpleNamespace(_running_agents={}, _agent_cache={"k": (agent, "sig")}, _agent_cache_lock=threading.Lock(),
+                         session_store=SimpleNamespace(_entries={"k": SimpleNamespace(session_id="s1")}))
+assert hn._review_running(runner, "k") is True
+threading.Timer(1.5, finish_background_review_run, (agent, run)).start()
+t0 = time.monotonic()
+assert asyncio.run(hn._idle_and_current(runner, "k", "s1")) is True
+assert time.monotonic() - t0 >= 1.5, "continued while the review was still running"
+assert hn._review_running(runner, "k") is False
+assert hn._review_running(SimpleNamespace(_running_agents={}, _agent_cache={}), "k") is False  # no cached agent
+
 print("selftest_reset: OK")
