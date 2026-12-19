@@ -62,6 +62,9 @@ The notes in `<profile>\handoffs\` are kept.
    `<profile>/handoffs/<yyyy-mm-dd>/<HHMMSS>-<session>-c<n>.md`. Here `n` counts this session's compressions.
    When the compression commits, the note also gets `messages_removed`, `tokens_before`, `tokens_after` and `trigger`.
    If the compression was aborted, those fields stay blank.
+   Compressions of the post-turn background review are skipped: the review runs under the chat's session id,
+   but compacting its own context must not count as a note or reset the chat.
+   The log shows `compression: skipped, from the background review of <session>`.
 2. **Ask for a handoff at compression N.** The agent is told to:
    - finish the current atomic step (at most 6 more tool calls);
    - append a `# Handoff` section to the note;
@@ -119,6 +122,7 @@ If that section doesn't exist, it uses `handoff_template.md` from this folder, w
 | `plugin.yaml` | Manifest and hook list |
 | `handoff_template.md` | Default handoff template (Claude Code uses the same text, in `claude-code/hooks/template.ts`) |
 | `selftest_handoff_after.py` | Checks that `handoff_after` is read from config and that bad values are rejected |
+| `selftest_review_compaction.py` | Checks that a background-review compression writes no note, and a chat compression still does |
 | `selftest_reset.py` | Checks the in-place reset against a temp SessionDB |
 | `selftest_status.py` | Checks the compression count in `/autohandoff status` (no Hermes needed: `python selftest_status.py`) |
 

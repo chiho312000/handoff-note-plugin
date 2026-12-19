@@ -224,6 +224,11 @@ def on_post_auxiliary_call(**kw) -> None:
              kw.get("error"), kw.get("finish_reason"))
         if kw.get("error"):
             return
+        # The background review compacts its own fork under the chat's session_id; that is not the chat's
+        # compaction and must not count as a note or reset the chat (2026-12-18 c19).
+        if _from_review(kw.get("session_id")):
+            _dbg("compression: skipped, from the background review of %s", kw.get("session_id"))
+            return
         if not _active_profile_is_ours():
             _dbg("compression: skipped, active profile is not ours (%s)", PROFILE_DIR)
             return
