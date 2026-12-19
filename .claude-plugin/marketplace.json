@@ -1,0 +1,11 @@
+{
+  "name": "handoff-note-plugin",
+  "owner": { "name": "chiho312000" },
+  "plugins": [
+    {
+      "name": "auto-handoff",
+      "source": "./claude-code",
+      "description": "Claude Code: near the context limit, write a handoff file, reset the context to it in the same session, then continue."
+    }
+  ]
+}

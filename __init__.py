@@ -25,12 +25,8 @@ wrote the handoff ends (post_llm_call), once the chat is idle, the chat continue
 session: the note is marked continued, which restarts the compression count and lifts the tool
 block; the live history is soft-archived and the continue instruction is injected with the handoff
 section inline, so the next summary starts fresh instead of growing on every earlier one (falls back
-to the gateway's "/compress here 1" if the reset fails). That covers Local routes (the classic
-CLI, TUI and desktop app are gateway viewers of one session and never follow a gateway-side
-reset) and every chat under a session authority (a plugin may continue a chat but not open the
-fresh session a reset makes). Only a gateway without a session authority resets messaging chats
-through its own /new path and tells the new session to continue; if that injection fails, the
-user is asked to send any message and that first turn gets the instruction (pre_llm_call).
+to the gateway's "/compress here 1" if the reset fails). This holds for every gateway chat: Local
+routes, messaging chats, with or without a session authority. The plugin never opens a new session.
 With no gateway in the process, or with /autohandoff off for that chat, the user is told to /new.
 """
 from __future__ import annotations
@@ -65,17 +61,9 @@ _grace_used: dict[str, int] = {}
 GRACE_TOOL_CALLS = 6
 HANDOFF_AFTER = 2  # default; config plugins.entries.handoff-notes.settings.handoff_after overrides it in register()
 USER_MESSAGE = "Context compacted — handoff written. Start /new and say: continue from {note}"
-AUTO_MESSAGE = "Context compacted — handoff written to {note}. Moving to a new session."
 IN_PLACE_MESSAGE = ("Context compacted — handoff written to {note}. Clearing the context and continuing "
                     "from it in this session.")
-RESUME_MESSAGE = ("New session started from handoff {note}. Hermes does not let plugins open a session "
-                  "on their own, so send any message (e.g. \"go\") and I will continue from it.")
 DEFAULT_TEMPLATE = Path(__file__).with_name("handoff_template.md")  # generic template, editable
-_CONTINUE = (
-    "[handoff-notes] The previous session of this chat handed off to this one. Read the whole "
-    "handoff note {note} (it is this chat's latest handoff) and continue the task from its next "
-    "action without waiting for user input."
-)
 _CONTINUE_IN_PLACE = (
     "[handoff-notes] Your handoff is saved in {note}. The context was compacted, so read that "
     "note and continue the task from its next step in this session, without waiting for user input."
@@ -106,7 +94,6 @@ _runner = None  # GatewayRunner, armed by the first inbound message after a gate
 _sources: dict[str, object] = {}  # session key -> latest inbound SessionSource
 _rotated: set[str] = set()  # session ids already handed off
 _off: set[str] = set()  # session keys with /autohandoff off
-_resume: dict[str, Path] = {}  # new session id (minted by our own /new) -> note its first turn continues from
 
 
 def _gateway():
@@ -138,26 +125,9 @@ def _auto_key(session_id: str | None) -> str | None:
     return key
 
 
-def _is_local(key: str) -> bool:
-    # A Local route: the classic CLI, TUI or desktop app viewing a gateway session.
-    return str(getattr(getattr(_sources.get(key), "platform", None), "value", "")) == "local"
-
-
-def _in_place(key: str) -> bool:
-    # Continue in the same session: Local viewers never follow a gateway reset, and under a session
-    # authority a plugin may continue a chat but not open the fresh session a reset makes.
-    if _is_local(key):
-        return True
-    try:
-        from gateway.session_authorities import active_authority
-        return active_authority(_gateway()) is not None
-    except Exception:
-        return False
-
-
 def _user_message(session_id: str | None, note: Path) -> str:
     key = _auto_key(session_id)
-    message = USER_MESSAGE if key is None else IN_PLACE_MESSAGE if _in_place(key) else AUTO_MESSAGE
+    message = USER_MESSAGE if key is None else IN_PLACE_MESSAGE
     return message.format(note=note)
 _DONE = (
     "[handoff-notes] The handoff is written to {note} and this session is finished. Do not "
@@ -210,17 +180,21 @@ def _safe(session_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", session_id)
 
 
+def _window_notes(session: str) -> list[Path]:
+    # Sort by compression number (c10 after c9); only notes after the last in-place continue count.
+    notes = sorted(HANDOFF_DIR.glob(f"*/*-{session}-c*.md"),
+                   key=lambda n: int(re.search(r"-c(\d+)\.md$", n.name).group(1)))
+    last = max((i for i, n in enumerate(notes) if _continued(n)), default=-1)
+    return notes[last + 1:]
+
+
 def _handoff_note(session_id: str | None) -> Path | None:
     # Disk fallback covers notes written before a gateway restart.
     if not session_id or not _active_profile_is_ours():
         return None
     session = _safe(session_id)
     if session not in _finished:
-        # Sort by compression number (c10 after c9); only notes after the last in-place continue count.
-        notes = sorted(HANDOFF_DIR.glob(f"*/*-{session}-c*.md"),
-                       key=lambda n: int(re.search(r"-c(\d+)\.md$", n.name).group(1)))
-        last = max((i for i, n in enumerate(notes) if _continued(n)), default=-1)
-        notes = notes[last + 1:]
+        notes = _window_notes(session)
         if len(notes) < HANDOFF_AFTER:
             return None
         # A note that already holds the handoff wins over any later compression's note.
@@ -407,10 +381,6 @@ def on_transform_tool_result(**kw):
 
 def on_pre_llm_call(**kw):
     try:
-        note = _resume.pop(kw.get("session_id"), None)
-        if note is not None:
-            _dbg("pre_llm_call: %s resumes from %s", kw.get("session_id"), note)
-            return {"context": _CONTINUE.format(note=note)}
         text = _instruction(kw.get("session_id"))
         if text is not None:
             _dbg("pre_llm_call: %s gets instruction: %s", kw.get("session_id"), text[:80])
@@ -450,9 +420,8 @@ def on_post_llm_call(session_id=None, **kw) -> None:
                         session_id, _gateway() is not None)
             return
         _rotated.add(session_id)
-        step = _continue_in_place if _in_place(key) else _rotate
-        _dbg("turn end: dispatching %s for %s (local=%s)", step.__name__, key, _is_local(key))
-        asyncio.run_coroutine_threadsafe(step(key, session_id, note), _gateway()._gateway_loop)
+        _dbg("turn end: continuing %s in place", key)
+        asyncio.run_coroutine_threadsafe(_continue_in_place(key, session_id, note), _gateway()._gateway_loop)
     except Exception:
         logger.warning("handoff-notes: could not schedule auto-handoff", exc_info=True)
 
@@ -555,32 +524,6 @@ async def _continue_in_place(key: str, session_id: str, note: Path) -> None:
         _rotated.discard(session_id)  # a later handoff of this session may continue again
 
 
-async def _rotate(key: str, old_session_id: str, note: Path) -> None:
-    try:
-        from gateway.platforms.event import MessageEvent, MessageType
-        runner = _gateway()
-        if not await _idle_and_current(runner, key, old_session_id):
-            return
-        await runner._handle_reset_command(MessageEvent(
-            text="/new", message_type=MessageType.TEXT, source=_sources[key], internal=True))
-        from gateway.session_authorities import active_authority
-        # Under a session authority inject_message still returns True, but dispatch then refuses it
-        # (the fresh session has no human message yet), so skip straight to the fallback there.
-        if active_authority(runner) is None and _ctx.inject_message(_CONTINUE.format(note=note), session_key=key):
-            logger.info("handoff-notes: %s handed off from %s via %s", key, old_session_id, note)
-            return
-        # The fresh session's first human message resumes it instead.
-        new = runner.session_store._entries.get(key)
-        if new is not None:
-            _resume[new.session_id] = note
-        source = _sources[key]
-        await runner._delivery_adapter_for(source).send(source.chat_id, RESUME_MESSAGE.format(note=note.name))
-        logger.info("handoff-notes: %s reset from %s; waiting for a message to resume via %s",
-                    key, old_session_id, note)
-    except Exception:
-        logger.warning("handoff-notes: auto-handoff failed for %s", key, exc_info=True)
-
-
 def _autohandoff_command(raw_args: str = "", session_key: str | None = None) -> str:
     arg = (raw_args or "").strip().lower()
     if session_key and arg == "off":
@@ -588,8 +531,15 @@ def _autohandoff_command(raw_args: str = "", session_key: str | None = None) -> 
     elif session_key and arg == "on":
         _off.discard(session_key)
     state = "off" if session_key in _off else "on"
-    armed = "" if _gateway() is not None else " (no gateway in this process)"
-    return f"Auto-handoff is {state} for this chat{armed}."
+    runner = _gateway()
+    armed = "" if runner is not None else " (no gateway in this process)"
+    entry = getattr(getattr(runner, "session_store", None), "_entries", {}).get(session_key) if session_key else None
+    session_id = getattr(entry, "session_id", None)
+    count = ""
+    if session_id:
+        n = len(_window_notes(_safe(session_id)))
+        count = f" Compressions since the last handoff: {n} of {HANDOFF_AFTER}."
+    return f"Auto-handoff is {state} for this chat{armed}.{count}"
 
 
 def register(ctx) -> None:
@@ -605,7 +555,7 @@ def register(ctx) -> None:
     ctx.register_hook("pre_gateway_dispatch", on_pre_gateway_dispatch)
     ctx.register_hook("post_llm_call", on_post_llm_call)
     ctx.register_command("autohandoff", _autohandoff_command,
-                         description="Auto-handoff to a new session: on|off|status", args_hint="on|off|status")
+                         description="Auto-handoff (continue in this session): on|off|status", args_hint="on|off|status")
     ctx.register_hook("post_auxiliary_call", on_post_auxiliary_call)
     ctx.register_hook("post_compaction", on_post_compaction)
     ctx.register_hook("pre_tool_call", on_pre_tool_call)

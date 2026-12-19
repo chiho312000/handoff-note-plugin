@@ -1,0 +1,13 @@
+{
+  "name": "auto-handoff",
+  "version": "0.4.0",
+  "description": "Near the context limit: write a handoff file, reset the context to it in the same session, then continue from it.",
+  "userConfig": {
+    "threshold": {
+      "type": "number",
+      "title": "Handoff threshold (tokens)",
+      "description": "Context tokens at which the handoff starts. Keep it below the auto-compact point.",
+      "default": 900000
+    }
+  }
+}
